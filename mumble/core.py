@@ -68,9 +68,17 @@ def _limit(value, default: int, most: int) -> int:
 
 
 class ApiError(Exception):
-    def __init__(self, status: int, message: str):
+    """An error for the person using the app. code (plus params) lets the app
+    show it in their language; message is the English fallback."""
+
+    def __init__(self, status: int, message: str, code: str | None = None, **params):
         super().__init__(message)
         self.status = status
+        self.code = code
+        self.params = params
+
+    def body(self) -> dict:
+        return {"error": str(self), **({"code": self.code, "params": self.params} if self.code else {})}
 
 
 def _quota(row: dict) -> dict:
@@ -87,20 +95,20 @@ def open_account(conn, claims: dict, lookup_email) -> dict:
         info = lookup_email()
         email = str(info.get("email") or "").strip().lower()
         if not email or info.get("email_verified") is not True:
-            raise ApiError(403, "verify your email address first, then sign in again")
+            raise ApiError(403, "verify your email address first, then sign in again", "verify_email")
         allowed = allowed_emails()
         if allowed and email not in allowed:
-            raise ApiError(403, "Mumble is invite-only right now")
+            raise ApiError(403, "Mumble is invite-only right now", "invite_only")
         with conn.transaction():
             # One sign-up at a time, so the account cap can't be raced past.
             conn.execute("SELECT pg_advisory_xact_lock(4471)")
             if conn.execute("SELECT count(*) AS n FROM accounts").fetchone()["n"] >= max_accounts():
-                raise ApiError(403, "Mumble is full right now, sorry")
+                raise ApiError(403, "Mumble is full right now, sorry", "full")
             conn.execute("INSERT INTO accounts (id, email) VALUES (%s, %s) ON CONFLICT (id) DO NOTHING",
                          (sub, email))
         row = conn.execute("SELECT * FROM accounts WHERE id = %s", (sub,)).fetchone()
     if row["disabled"]:
-        raise ApiError(403, "this account is switched off")
+        raise ApiError(403, "this account is switched off", "disabled")
     quota = _quota(row)
     n = conn.execute(
         """INSERT INTO requests (account_id, minute) VALUES (%s, date_trunc('minute', now()))
@@ -108,7 +116,7 @@ def open_account(conn, claims: dict, lookup_email) -> dict:
         (sub,),
     ).fetchone()["n"]
     if n > quota["requests_per_minute"]:
-        raise ApiError(429, "slow down a little (too many requests this minute)")
+        raise ApiError(429, "slow down a little (too many requests this minute)", "rate_limited")
     if n == 1:  # once a minute is plenty
         conn.execute("UPDATE accounts SET last_seen = now() WHERE id = %s", (sub,))
     return {"id": sub, "email": row["email"], "quota": quota}
@@ -137,36 +145,42 @@ def delete_account(conn, account_id: str) -> dict:
     return {"deleted": True}
 
 
-def add_memo(conn, account: dict, mime: str, audio_b64: str) -> dict:
+LOCALES = ("en", "zh-TW", "zh-CN", "fr-CA")
+
+
+def add_memo(conn, account: dict, mime: str, audio_b64: str, locale: str | None = None) -> dict:
+    # The app's language when recorded: tells the nap which Chinese script to write.
+    locale = locale if locale in LOCALES else None
     mime = (mime or "").split(";")[0].strip().lower()
     # Browsers call .webm/.mp4 voice recordings "video/..."; the audio is what we keep.
     if mime in ("video/webm", "video/mp4", "video/quicktime"):
         mime = "audio/mp4" if mime != "video/webm" else "audio/webm"
     if mime not in AUDIO_TYPES:
-        raise ApiError(415, f"not audio: {mime}")
+        raise ApiError(415, f"not audio: {mime}", "not_audio")
     try:
         audio = base64.b64decode(audio_b64, validate=True)
     except ValueError:
         raise ApiError(400, "audio must be base64")
     if not audio:
-        raise ApiError(400, "empty memo")
+        raise ApiError(400, "empty memo", "empty_memo")
     if len(audio) > MAX_AUDIO_BYTES:
-        raise ApiError(413, "memo too long; mumble less (about 5 minutes max)")
+        raise ApiError(413, "memo too long; mumble less (about 5 minutes max)", "too_long")
     q = account["quota"]
     with conn.transaction():
         # Lock the account row so two uploads at once can't both squeeze under the quota.
         conn.execute("SELECT 1 FROM accounts WHERE id = %s FOR UPDATE", (account["id"],))
         u = usage(conn, account["id"])
         if u["memos_24h"] >= q["memos_per_day"]:
-            raise ApiError(429, f"that's {q['memos_per_day']} memos today, the daily limit. Rest your voice.")
+            raise ApiError(429, f"that's {q['memos_per_day']} memos today, the daily limit. Rest your voice.",
+                           "daily_memos", limit=q["memos_per_day"])
         if u["audio_mb_24h"] + len(audio) / 1e6 > q["audio_mb_per_day"]:
-            raise ApiError(429, "that's enough mumbling for one day (daily audio limit)")
+            raise ApiError(429, "that's enough mumbling for one day (daily audio limit)", "daily_audio")
         if u["pending"] >= q["pending_max"]:
-            raise ApiError(429, "the pile is full; let tonight's nap catch up")
+            raise ApiError(429, "the pile is full; let tonight's nap catch up", "pile_full")
         return conn.execute(
-            "INSERT INTO memos (account_id, mime, audio, size_bytes) VALUES (%s, %s, %s, %s) "
+            "INSERT INTO memos (account_id, mime, audio, size_bytes, locale) VALUES (%s, %s, %s, %s, %s) "
             "RETURNING id, created_at, status",
-            (account["id"], mime, audio, len(audio)),
+            (account["id"], mime, audio, len(audio), locale),
         ).fetchone()
 
 
@@ -185,7 +199,7 @@ def memo_audio(conn, account_id: str, memo_id: int) -> dict:
     row = conn.execute("SELECT mime, audio FROM memos WHERE id = %s AND account_id = %s AND audio IS NOT NULL",
                        (memo_id, account_id)).fetchone()
     if row is None:
-        raise ApiError(404, "no recording to play")
+        raise ApiError(404, "no recording to play", "no_recording")
     return {"mime": row["mime"], "audio": base64.b64encode(row["audio"]).decode()}
 
 
@@ -208,12 +222,12 @@ def _payoff(audio_s: float, words: int, items: int) -> dict:
 def _sorted_stats(conn, account_id: str, since=None, until=None) -> dict:
     """What one account's memos added up to, for memos sorted between since and until."""
     return conn.execute(
-        r"""WITH m AS (SELECT id, duration_s, transcript FROM memos
+        r"""WITH m AS (SELECT id, duration_s, transcript, words FROM memos
                        WHERE account_id = %s AND status = 'done' AND processed_at BETWEEN coalesce(%s::timestamptz, '-infinity')
                                                                   AND coalesce(%s::timestamptz, 'infinity'))
             SELECT (SELECT count(*) FROM m) AS memos,
                    (SELECT coalesce(sum(duration_s), 0) FROM m)::float AS audio_s,
-                   (SELECT coalesce(sum(cardinality(regexp_split_to_array(nullif(btrim(transcript), ''), '\s+'))), 0)
+                   (SELECT coalesce(sum(coalesce(words, cardinality(regexp_split_to_array(nullif(btrim(transcript), ''), '\s+')))), 0)
                     FROM m)::int AS words,
                    (SELECT count(*) FROM items WHERE memo_id IN (SELECT id FROM m)) AS items""",
         (account_id, since, until),
@@ -312,7 +326,7 @@ def item_ics(conn, item_id: int) -> tuple[str, str]:
         f"SUMMARY:{_ics_escape(it['title'])}", f"DESCRIPTION:{_ics_escape(it['detail'])}",
         "END:VEVENT", "END:VCALENDAR", "",
     ])
-    return f"mumble-{it['id']}.ics", body
+    return f"mumble-{it['id']}.ics", body  # UTF-8: titles can be Chinese or French
 
 
 def _ics_escape(s: str) -> str:
@@ -331,7 +345,7 @@ def search(conn, account_id: str, q: str, limit=10, vector: list[float] | None =
     if len(q) < 2:
         raise ApiError(422, "search for something")
     if len(q) > MAX_QUERY:
-        raise ApiError(422, "that search is too long")
+        raise ApiError(422, "that search is too long", "search_too_long")
     sem = (
         """SELECT id, row_number() OVER (ORDER BY embedding <=> %(v)s::vector) AS r
            FROM items WHERE account_id = %(a)s AND embedding IS NOT NULL
