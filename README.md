@@ -131,6 +131,11 @@ searches by keyword.
    Optional: `MUMBLE_MAX_ACCOUNTS` (default 50), `MUMBLE_ALLOWED_EMAILS` (invite-only).
 5. On your phone, open the app, sign in, and *Add to Home Screen*.
 
+**Preview first.** `scripts/preview.sh setup` (once) gives previews their own `preview`
+schema in the same database and their own Vercel variables. Then `scripts/preview.sh`
+deploys the current folder to one fixed preview address, behind Vercel's login. When it
+looks right, `vercel deploy --prod` ships the same commit.
+
 To give one account more room: `UPDATE accounts SET quota = '{"memos_per_day": 50}' WHERE email = '...'`.
 To switch one off: `UPDATE accounts SET disabled = true WHERE email = '...'`.
 
