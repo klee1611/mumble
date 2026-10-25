@@ -345,7 +345,7 @@ const DICTS = { en, "zh-TW": zhTW, "zh-CN": zhCN, "fr-CA": frCA };
 function detect() {
   try {
     const saved = localStorage.getItem(STORE);
-    if (saved in LOCALES) return saved;
+    if (Object.hasOwn(LOCALES, saved)) return saved;
   } catch {}
   for (const tag of navigator.languages || [navigator.language || "en"]) {
     const l = tag.toLowerCase();
@@ -360,7 +360,7 @@ function detect() {
 export let locale = detect();
 
 export function setLocale(l) {
-  if (!(l in LOCALES)) return;
+  if (!Object.hasOwn(LOCALES, l)) return;
   locale = l;
   try { localStorage.setItem(STORE, l); } catch {}
   applyStatic();
