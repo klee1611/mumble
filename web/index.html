@@ -20,49 +20,51 @@
     <div id="whoami" class="whoami" hidden>
       <span class="dot" aria-hidden="true"></span>
       <span id="whoami-text"></span>
-      <button id="open-account" type="button" class="link">Account</button>
+      <button id="open-account" type="button" class="link" data-i18n="account">Account</button>
     </div>
 
-    <p id="boot" class="boot muted">Waking up…</p>
+    <p id="boot" class="boot muted" data-i18n="boot">Waking up…</p>
 
     <section id="login" hidden>
       <h1>Mumble</h1>
-      <p class="muted">Say it now. Sort it never.</p>
+      <p class="muted" data-i18n="tagline">Say it now. Sort it never.</p>
       <ol class="how">
-        <li><strong>Mumble</strong> whatever's on your mind, whenever. No typing, no sorting.</li>
-        <li><strong>At 3 AM</strong> open models listen, slowly, and pull out to-dos, events and notes.</li>
-        <li><strong>In the morning</strong> it's all waiting, sorted. Tap Done, Keep or Dismiss.</li>
+        <li><strong data-i18n="how.1.t">Mumble</strong><span data-i18n="how.1.b"> whatever's on your mind, whenever. No typing, no sorting.</span></li>
+        <li><strong data-i18n="how.2.t">At 3 AM</strong><span data-i18n="how.2.b"> open models listen, slowly, and pull out to-dos, events and notes.</span></li>
+        <li><strong data-i18n="how.3.t">In the morning</strong><span data-i18n="how.3.b"> it's all waiting, sorted. Tap Done, Keep or Dismiss.</span></li>
       </ol>
-      <button id="sign-in" type="button">Sign in</button>
+      <button id="sign-in" type="button" data-i18n="signIn">Sign in</button>
       <p id="login-error" class="login-error" role="alert" hidden></p>
-      <p id="login-note" class="muted small">Sign in once; your phone remembers. Your memos are only
+      <p id="login-note" class="muted small" data-i18n="loginNote">Sign in once; your phone remembers. Your memos are only
         ever shown to you, each account gets 20 memos a day, and you can delete everything at any time.</p>
+      <div class="lang-pick"></div>
     </section>
 
     <section id="account" hidden>
-      <button id="back" type="button" class="link back">← Back</button>
+      <button id="back" type="button" class="link back" data-i18n="back">← Back</button>
       <header>
-        <h1>Your account</h1>
+        <h1 data-i18n="yourAccount">Your account</h1>
         <p id="account-email" class="muted"></p>
       </header>
       <div id="me" class="card"></div>
+      <div class="card lang-pick"></div>
     </section>
 
     <section id="tab-mumble" class="tab" hidden>
       <header>
         <h1>Mumble</h1>
-        <p class="muted">Say it now. Sort it never.</p>
+        <p class="muted" data-i18n="tagline">Say it now. Sort it never.</p>
       </header>
 
-      <button id="rec" class="rec" aria-label="Start recording">
+      <button id="rec" class="rec" aria-label="Start recording" data-i18n-attr="aria-label:rec.ariaStart">
         <span class="rec-dot"></span>
-        <span id="rec-label">Tap and mumble</span>
+        <span id="rec-label" data-i18n="rec.start">Tap and mumble</span>
         <span id="rec-time" class="rec-time"></span>
       </button>
 
       <label class="upload">
         <input id="file" type="file" accept="audio/*,.m4a,.webm,.opus" multiple hidden>
-        or hand over a recording you already made
+        <span data-i18n="upload">or hand over a recording you already made</span>
       </label>
 
       <div id="pile" class="card pile"></div>
@@ -70,7 +72,7 @@
 
     <section id="tab-morning" class="tab" hidden>
       <header>
-        <h1>Good morning</h1>
+        <h1 data-i18n="morning.title">Good morning</h1>
         <p id="payoff" class="muted"></p>
       </header>
       <div id="review"></div>
@@ -79,13 +81,13 @@
 
     <section id="tab-remember" class="tab" hidden>
       <header>
-        <h1>What did I say?</h1>
-        <p class="muted">Search everything you ever mumbled.</p>
+        <h1 data-i18n="remember.title">What did I say?</h1>
+        <p class="muted" data-i18n="remember.sub">Search everything you ever mumbled.</p>
       </header>
       <form id="search-form" class="search" role="search">
-        <input id="q" type="search" placeholder="the dentist, that blog idea…" minlength="2" required
-               aria-label="Search your memos">
-        <button type="submit">Find</button>
+        <input id="q" type="search" placeholder="the dentist, that blog idea…" minlength="2" maxlength="300" required
+               aria-label="Search your memos" data-i18n-attr="placeholder:remember.placeholder;aria-label:remember.aria">
+        <button type="submit" data-i18n="find">Find</button>
       </form>
       <div id="results" aria-live="polite"></div>
       <div id="kept"></div>
@@ -98,9 +100,9 @@
   </div>
 
   <nav id="tabs" hidden>
-    <button data-tab="mumble" aria-current="page">🎙️<span>Mumble</span></button>
-    <button data-tab="morning">☀️<span>Morning</span></button>
-    <button data-tab="remember">🔎<span>Remember</span></button>
+    <button data-tab="mumble" aria-current="page">🎙️<span data-i18n="tab.mumble">Mumble</span></button>
+    <button data-tab="morning">☀️<span data-i18n="tab.morning">Morning</span></button>
+    <button data-tab="remember">🔎<span data-i18n="tab.remember">Remember</span></button>
   </nav>
 
   <script src="/config.js"></script>

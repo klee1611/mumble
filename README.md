@@ -14,6 +14,10 @@ Until then you can play a memo back to check it saved; kept notes and search liv
 
 It costs nothing to run.
 
+Speaks English, 繁體中文, 简体中文 and Français: the app follows your phone's language
+(or pick one on the Account screen), and you can mumble in any of them. Chinese and
+French time phrases ("明天早上", "下週二", "jeudi à 18h") get real dates too.
+
 [![Watch the 70-second demo on YouTube](docs/demo.png)](https://youtube.com/shorts/es16znn7-r8)
 
 ## A real morning

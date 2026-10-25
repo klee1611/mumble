@@ -172,3 +172,8 @@ h2.section { font-size: 15px; text-transform: uppercase; letter-spacing: 0.06em;
 .memory-head .pill { flex: none; }
 .memory .when { font-size: 14px; color: var(--bark); margin-top: 4px; }
 #results:not(:empty) { margin-bottom: 18px; }
+
+/* language picker (sign-in and account) */
+.lang-pick label { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 15px; color: var(--muted); }
+.lang-pick select { font: inherit; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; }
+#login .lang-pick { margin-top: 22px; }

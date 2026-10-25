@@ -13,6 +13,7 @@ const $ = (sel) => document.querySelector(sel);
 // Auth0 (OAuth 2 + PKCE). The API only accepts short-lived access tokens; the
 // SDK refreshes them with a rotating refresh token. Config is in config.js.
 import { createAuth0Client } from "/vendor/auth0-spa-js-2.28.2.esm.js";
+import { LOCALES, applyStatic, duration, fmtDay, fmtTime, locale, setLocale, t } from "/i18n.js";
 
 const CFG = window.MUMBLE || {};
 const API = (CFG.api || "").replace(/\/$/, "");
@@ -41,14 +42,21 @@ async function setupAuth() {
     try {
       await auth0.handleRedirectCallback();
     } catch (err) {
-      loginError(`Sign-in didn't work: ${err.message}`);
+      loginError(t("signInFailed", { msg: err.message }));
     }
     history.replaceState(null, "", "/");
   } else if (q.has("error")) {
-    loginError(`Sign-in didn't work: ${q.get("error_description") || q.get("error")}`);
+    loginError(t("signInFailed", { msg: q.get("error_description") || q.get("error") }));
     history.replaceState(null, "", "/");
   }
   return auth0.isAuthenticated();
+}
+
+function signInAgain() {
+  showLogin();
+  const err = new Error(t("signInAgain"));
+  err.signIn = true;
+  return err;
 }
 
 async function bearer() {
@@ -56,8 +64,7 @@ async function bearer() {
   try {
     return { Authorization: `Bearer ${await auth0.getTokenSilently()}` };
   } catch {
-    showLogin();
-    throw new Error("Sign in again");
+    throw signInAgain();
   }
 }
 
@@ -66,14 +73,15 @@ async function api(path, opts = {}) {
     ...opts,
     headers: { ...(opts.headers || {}), ...(await bearer()) },
   });
-  if (res.status === 401) {
-    showLogin();
-    throw new Error("Sign in again");
-  }
+  if (res.status === 401) throw signInAgain();
   if (!res.ok) {
     const text = await res.text();
     let msg = text;
-    try { msg = JSON.parse(text).error || JSON.parse(text).detail || text; } catch {}
+    try {
+      const body = JSON.parse(text);
+      // Errors meant for people carry a code, so they can be shown in their language.
+      msg = body.code ? t(`err.${body.code}`, body.params || {}) : body.error || body.detail || text;
+    } catch {}
     throw new Error(msg || res.statusText);
   }
   return res.json();
@@ -111,10 +119,10 @@ async function guard(target, load) {
   try {
     await load();
   } catch (err) {
-    if (err.message === "Sign in again") return;
+    if (err.signIn) return;
     target.replaceChildren(el("div", { class: "card trouble" },
-      el("p", {}, `Couldn't load this: ${err.message}`),
-      el("button", { class: "ghost", onclick: () => guard(target, load) }, "Try again")));
+      el("p", {}, t("trouble", { msg: err.message })),
+      el("button", { class: "ghost", onclick: () => guard(target, load) }, t("tryAgain"))));
   }
 }
 
@@ -128,8 +136,10 @@ function signOut() {
   if (auth0) auth0.logout({ logoutParams: { returnTo: `${location.origin}/` } });
 }
 
+let whoEmail = "";
 function showWho(me) {
-  $("#whoami-text").textContent = CFG.dev ? "Dev mode · local account" : me.email;
+  whoEmail = me.email;
+  $("#whoami-text").textContent = CFG.dev ? t("devMode") : me.email;
   $("#whoami").hidden = false;
 }
 
@@ -140,7 +150,30 @@ function showLogin() {
   $("#login").hidden = false;
 }
 
-$("#sign-in").addEventListener("click", () => auth0.loginWithRedirect());
+// Auth0's own sign-in page follows the app's language (if the tenant has it turned on).
+$("#sign-in").addEventListener("click", () => auth0.loginWithRedirect({ authorizationParams: { ui_locales: locale } }));
+
+// ---------- language ----------
+function renderLangPickers() {
+  document.querySelectorAll(".lang-pick").forEach((box) => {
+    const select = el("select", { "aria-label": t("language") },
+      Object.entries(LOCALES).map(([code, name]) => {
+        const opt = el("option", { value: code, lang: code }, name);
+        opt.selected = code === locale;
+        return opt;
+      }));
+    select.addEventListener("change", () => switchLanguage(select.value));
+    box.replaceChildren(el("label", {}, el("span", {}, `🌐 ${t("language")}`), select));
+  });
+}
+
+function switchLanguage(code) {
+  setLocale(code);
+  renderLangPickers();
+  if (!$("#whoami").hidden) $("#whoami-text").textContent = CFG.dev ? t("devMode") : whoEmail;
+  if (!$("#account").hidden) showAccount();
+  else if (!$("#tabs").hidden) show(currentTab);
+}
 
 // ---------- screens ----------
 // Three tabs, plus the account screen, which sits on top and goes back.
@@ -167,7 +200,7 @@ function showAccount() {
   document.querySelectorAll("#tabs button").forEach((b) => b.removeAttribute("aria-current"));
   $("#account").hidden = false;
   window.scrollTo(0, 0);
-  $("#me").replaceChildren(el("p", { class: "muted" }, "Loading…"));
+  $("#me").replaceChildren(el("p", { class: "muted" }, t("loading")));
   guard($("#me"), loadMe);
 }
 $("#open-account").addEventListener("click", showAccount);
@@ -185,12 +218,20 @@ function pickMime() {
   return "";
 }
 
+// The record button's words follow the language, including mid-recording.
+function recordButton(recording) {
+  $("#rec").classList.toggle("recording", recording);
+  $("#rec").dataset.i18nAttr = `aria-label:${recording ? "rec.ariaStop" : "rec.ariaStart"}`;
+  $("#rec-label").dataset.i18n = recording ? "rec.stop" : "rec.start";
+  applyStatic($("#tab-mumble"));
+}
+
 async function startRecording() {
   let stream;
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: true });
   } catch {
-    toast("Mumble needs the microphone. (It also needs https.)");
+    toast(t("mic"));
     return;
   }
   const mimeType = pickMime();
@@ -206,13 +247,11 @@ async function startRecording() {
     const type = (rec.mimeType || mimeType || "audio/webm").split(";")[0];
     await upload(new Blob(parts, { type }), type, Math.round((Date.now() - startedAt) / 1000));
   };
-  rec.onerror = (e) => toast(`Recording failed: ${e.error?.message || "unknown error"}`);
+  rec.onerror = (e) => toast(t("recFailed", { msg: e.error?.message || t("unknownError") }));
   recorder = rec;
   recorder.start();
   startedAt = Date.now();
-  $("#rec").classList.add("recording");
-  $("#rec").setAttribute("aria-label", "Stop recording");
-  $("#rec-label").textContent = "Tap when you're done";
+  recordButton(true);
   timer = setInterval(() => {
     const s = Math.floor((Date.now() - startedAt) / 1000);
     $("#rec-time").textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
@@ -222,9 +261,7 @@ async function startRecording() {
 
 function stopRecording() {
   clearInterval(timer);
-  $("#rec").classList.remove("recording");
-  $("#rec").setAttribute("aria-label", "Start recording");
-  $("#rec-label").textContent = "Tap and mumble";
+  recordButton(false);
   $("#rec-time").textContent = "";
   recorder?.stop();
   recorder = null;
@@ -259,23 +296,24 @@ let freshId = null;
 
 async function upload(blob, type, seconds) {
   if (blob.size > MAX_BYTES) {
-    toast("That one's too long for a mumble. Keep it under about 5 minutes.");
+    toast(t("tooLong"));
     return;
   }
-  toast("Saving…");
+  toast(t("saving"));
   try {
     const memo = await api("/api/memos", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ mime: type || "audio/webm", audio: await toBase64(blob) }),
+      // The language tells the night shift which Chinese script to write in.
+      body: JSON.stringify({ mime: type || "audio/webm", audio: await toBase64(blob), locale }),
     });
     localAudio.set(memo.id, URL.createObjectURL(blob));
     if (seconds) lengths.set(memo.id, seconds);
     freshId = memo.id;
-    toast("Got it. Forget about it. 🦥");
+    toast(t("saved"));
     loadPile();
   } catch (err) {
-    toast(`Couldn't save that one: ${err.message}`);
+    toast(t("saveFailed", { msg: err.message }));
   }
 }
 
@@ -306,47 +344,43 @@ async function play(memoId, btn) {
     await player.play();
     playingBtn = btn;
     btn.textContent = "■";
-    btn.setAttribute("aria-label", "Stop");
+    btn.setAttribute("aria-label", t("stop"));
   } catch (err) {
-    toast(`Couldn't play that one: ${err.message}`);
+    toast(t("playFailed", { msg: err.message }));
   }
 }
 
 // ---------- tonight's pile ----------
-const fmtTime = (iso) => new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-const fmtDay = (iso) =>
-  new Date(iso).toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 const fmtLength = (s) => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}`;
-const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 function pendingRow(m) {
-  const label = `Play memo from ${fmtTime(m.created_at)}`;
+  const label = t("playMemo", { time: fmtTime(m.created_at) });
   const btn = el("button", { class: "play", "aria-label": label, "data-label": label }, "▶");
   btn.addEventListener("click", () => play(m.id, btn));
   const seconds = lengths.get(m.id);
   return el("li", { class: `memo${m.id === freshId ? " fresh" : ""}` },
     el("div", { class: "memo-head" },
       btn,
-      el("span", { class: "memo-when" }, Date.now() - new Date(m.created_at) < 60_000 ? "Just now" : fmtTime(m.created_at),
+      el("span", { class: "memo-when" }, Date.now() - new Date(m.created_at) < 60_000 ? t("justNow") : fmtTime(m.created_at),
         seconds ? el("span", { class: "muted" }, ` · ${fmtLength(seconds)}`) : null),
-      el("span", { class: "pill" }, "waits for 3 AM")));
+      el("span", { class: "pill" }, t("waits"))));
 }
 
 function sortedRow(m) {
   const failed = m.status === "failed";
-  const made = [[m.todos, "to-do"], [m.events, "event"], [m.notes, "note"]]
-    .filter(([n]) => n > 0).map(([n, w]) => plural(n, w)).join(" · ");
+  const made = [["made.todo", m.todos], ["made.event", m.events], ["made.note", m.notes]]
+    .filter(([, n]) => n > 0).map(([key, n]) => t(key, { n })).join(" · ");
   const words = (m.transcript || "").trim();
   return el("li", { class: "memo" },
     el("div", { class: "memo-head" },
       el("span", { class: "memo-when" }, fmtDay(m.created_at)),
-      el("span", { class: `pill ${failed ? "failed" : ""}` }, failed ? "couldn't sort" : "sorted")),
+      el("span", { class: `pill ${failed ? "failed" : ""}` }, failed ? t("couldntSort") : t("sorted"))),
     failed
-      ? el("p", { class: "muted" }, "Mumble couldn't make this one out.")
-      : el("p", { class: "said" }, words ? `“${words}”` : "Sounded silent, so nothing to sort."),
+      ? el("p", { class: "muted" }, t("unclear"))
+      : el("p", { class: "said" }, words ? t("quote", { t: words }) : t("silent")),
     made
-      ? el("p", { class: "made" }, `Became ${made} · `,
-          el("button", { class: "link", onclick: () => show("morning") }, "see them in Morning"))
+      ? el("p", { class: "made" }, t("became", { what: made }),
+          el("button", { class: "link", onclick: () => show("morning") }, t("seeMorning")))
       : null);
 }
 
@@ -361,27 +395,24 @@ async function loadPile() {
       class: "ghost",
       onclick: async () => {
         const r = await api("/api/nap", { method: "POST" });
-        toast(r.started ? "Woke the night shift. Check Morning in a few minutes." : "Already napping.");
+        toast(r.started ? t("nap.woke") : t("nap.already"));
         setTimeout(loadPile, 3000);
       },
     },
-    nap.napping ? "Napping…" : "Can't wait? Nap now"
+    nap.napping ? t("nap.napping") : t("nap.now")
   );
   if (nap.napping) napBtn.disabled = true;
   if (!nap.can_nap_now) napBtn.hidden = true;
 
   stopPlaying();
   $("#pile").replaceChildren(...[
-    el("h2", {}, pending.length ? `Tonight's pile · ${pending.length}` : "Tonight's pile"),
-    el("p", { class: "muted explain" },
-      pending.length
-        ? "Mumble listens to these at 3 AM and puts what you said in Morning: to-dos, events and notes."
-        : "Empty. Mumble something. At 3 AM it becomes to-dos, events and notes in Morning."),
+    el("h2", {}, pending.length ? t("pile.titleN", { n: pending.length }) : t("pile.title")),
+    el("p", { class: "muted explain" }, pending.length ? t("pile.explain") : t("pile.empty")),
     pending.length ? el("ul", {}, pending.map(pendingRow)) : null,
-    el("p", { class: "muted quota" },
-      `Today: ${me.usage.memos_24h} of ${me.quota.memos_per_day} memos · ` +
-      `${me.usage.audio_mb_24h} of ${me.quota.audio_mb_per_day} MB`),
-    recent.length ? el("h2", { class: "sub" }, "Already sorted") : null,
+    el("p", { class: "muted quota" }, t("pile.today", {
+      memos: me.usage.memos_24h, maxMemos: me.quota.memos_per_day, mb: me.usage.audio_mb_24h, maxMb: me.quota.audio_mb_per_day,
+    })),
+    recent.length ? el("h2", { class: "sub" }, t("pile.sorted")) : null,
     recent.length ? el("ul", {}, recent.map(sortedRow)) : null,
     napBtn,
   ].filter(Boolean));
@@ -389,11 +420,6 @@ async function loadPile() {
 }
 
 // ---------- morning digest ----------
-function minutes(s) {
-  if (s < 60) return `${s} s`;
-  return `${Math.round(s / 60)} min`;
-}
-
 function patchStatus(id, status) {
   return api(`/api/items/${id}`, {
     method: "PATCH",
@@ -402,19 +428,17 @@ function patchStatus(id, status) {
   });
 }
 
-const DONE_SAYS = { done: "Done", approved: "Kept in Remember", dismissed: "Dismissed", new: "Back in Morning" };
-
 // Done, Keep and Dismiss take the item away at once; Undo brings it back.
 async function setStatus(it, status, reload) {
   try {
     await patchStatus(it.id, status);
   } catch (err) {
-    return toast(`Couldn't update that: ${err.message}`);
+    return toast(t("updateFailed", { msg: err.message }));
   }
-  toast(`${DONE_SAYS[status]}: ${it.title}`, {
-    label: "Undo",
+  toast(t("toastStatus", { what: t(`status.${status}`), title: it.title }), {
+    label: t("undo"),
     run: async () => {
-      await patchStatus(it.id, it.status).catch((err) => toast(`Couldn't undo: ${err.message}`));
+      await patchStatus(it.id, it.status).catch((err) => toast(t("undoFailed", { msg: err.message })));
       reload();
     },
   });
@@ -425,11 +449,11 @@ function itemCard(it) {
   const reload = () => guard($("#digest"), loadDigest);
   const actions = el("div", { class: "actions" });
   if (it.ics) {
-    actions.append(el("a", { href: `${API}/api/items/${it.id}/event.ics?${it.ics}` }, "Add to calendar"));
+    actions.append(el("a", { href: `${API}/api/items/${it.id}/event.ics?${it.ics}` }, t("addCal")));
   }
-  if (it.kind === "todo") actions.append(el("button", { onclick: () => setStatus(it, "done", reload) }, "Done"));
-  if (it.kind === "note") actions.append(el("button", { onclick: () => setStatus(it, "approved", reload) }, "Keep"));
-  actions.append(el("button", { class: "no", onclick: () => setStatus(it, "dismissed", reload) }, "Dismiss"));
+  if (it.kind === "todo") actions.append(el("button", { onclick: () => setStatus(it, "done", reload) }, t("done")));
+  if (it.kind === "note") actions.append(el("button", { onclick: () => setStatus(it, "approved", reload) }, t("keep")));
+  actions.append(el("button", { class: "no", onclick: () => setStatus(it, "dismissed", reload) }, t("dismiss")));
 
   return el(
     "div",
@@ -438,9 +462,9 @@ function itemCard(it) {
     actions,
     it.detail ? el("div", { class: "detail" }, it.detail) : null,
     it.due_at
-      ? el("div", { class: "when" }, `${fmtDay(it.due_at)} · you said “${it.when_text}”`)
+      ? el("div", { class: "when" }, t("dueSaid", { when: fmtDay(it.due_at), w: it.when_text }))
       : it.when_text
-        ? el("div", { class: "when" }, `you said “${it.when_text}”`)
+        ? el("div", { class: "when" }, t("youSaid", { w: it.when_text }))
         : null
   );
 }
@@ -449,19 +473,21 @@ function reviewCard(r) {
   if (!r) return null;
   const b = r.body;
   const claim = (c) =>
-    el("li", {}, c.text, c.items?.length ? el("span", { class: "cites" }, ` · from “${c.items.map((i) => i.title).join("”, “")}”`) : null);
-  const section = (label, list) => (list?.length ? [el("h3", {}, label), el("ul", {}, list.map(claim))] : []);
+    el("li", {}, c.text, c.items?.length
+      ? el("span", { class: "cites" }, t("review.from", { titles: c.items.map((i) => t("quote", { t: i.title })).join(", ") }))
+      : null);
+  const section = (key, list) => (list?.length ? [el("h3", {}, t(key)), el("ul", {}, list.map(claim))] : []);
   const cents = (Number(r.cost_usd) * 100).toFixed(2);
   return el(
     "div",
     { class: "card review" },
-    el("h2", {}, "Your week, read by Ultramarine"),
+    el("h2", {}, t("review.title")),
     b.headline ? el("p", { class: "headline" }, b.headline) : null,
-    b.one_thing ? el("p", { class: "one-thing" }, el("strong", {}, "One small thing: "), b.one_thing.text) : null,
-    ...section("You keep saying", b.keep_saying),
-    ...section("Slipping", b.slipping),
-    ...section("These go together", b.connections),
-    el("p", { class: "said" }, `Read ${r.items_read} items on ${fmtDay(r.created_at)} · cost ${cents}¢`)
+    b.one_thing ? el("p", { class: "one-thing" }, el("strong", {}, t("review.one")), b.one_thing.text) : null,
+    ...section("review.keep", b.keep_saying),
+    ...section("review.slipping", b.slipping),
+    ...section("review.together", b.connections),
+    el("p", { class: "said" }, t("review.read", { n: r.items_read, when: fmtDay(r.created_at), cents }))
   );
 }
 
@@ -474,65 +500,56 @@ async function loadDigest() {
   $("#payoff").replaceChildren(
     p && d.last_nap.memos
       ? el("span", {},
-          el("span", { class: "payoff-big" }, `${minutes(p.saved_s)} saved`),
+          el("span", { class: "payoff-big" }, t("morning.saved", { d: duration(p.saved_s) })),
           el("br"),
-          `Last night: ${plural(d.last_nap.memos, "memo")}, ${minutes(p.spoken_s)} of mumbling instead of ${minutes(p.by_hand_s)} of typing and sorting.`)
+          t("morning.lastNight", { n: d.last_nap.memos, spoken: duration(p.spoken_s), byHand: duration(p.by_hand_s) }))
       : open.length
-        ? `${plural(open.length, "thing")} from your mumbles, waiting for you.`
+        ? t("morning.waiting", { n: open.length })
         : d.all_time.memos
-          ? "Nothing new since your last mumbles."
-          : "Nothing sorted yet. Mumble today, read this tomorrow."
+          ? t("morning.nothingNew")
+          : t("morning.nothingYet")
   );
 
-  const groups = [
-    ["event", "Happening"],
-    ["todo", "To do"],
-    ["note", "New notes"],
-  ];
-  const parts = groups
-    .map(([kind, label]) => {
+  const parts = ["event", "todo", "note"]
+    .map((kind) => {
       const items = open.filter((i) => i.kind === kind);
-      return items.length ? el("div", { class: "group" }, el("h2", {}, label), items.map(itemCard)) : null;
+      return items.length ? el("div", { class: "group" }, el("h2", {}, t(`group.${kind}`)), items.map(itemCard)) : null;
     })
     .filter(Boolean);
   $("#digest").replaceChildren(...(parts.length ? parts : [
     el("div", { class: "empty" },
-      el("p", {}, "All clear. Go back to bed. 🦥"),
+      el("p", {}, t("allClear")),
       el("p", { class: "small" },
-        el("button", { class: "link", onclick: () => show("mumble") }, "Mumble something"), " or ",
-        el("button", { class: "link", onclick: () => show("remember") }, "see what you kept"))),
+        el("button", { class: "link", onclick: () => show("mumble") }, t("mumbleSomething")), t("or"),
+        el("button", { class: "link", onclick: () => show("remember") }, t("seeKept")))),
   ]));
 }
 
 // ---------- remember ----------
-const KIND = { event: "Event", todo: "To-do", note: "Note" };
-const STATUS = { new: "in Morning", approved: "kept", done: "done", dismissed: "dismissed" };
-
 function memoryCard(r) {
   return el("div", { class: "card memory" },
     el("div", { class: "memory-head" },
       el("span", { class: "title" }, r.title),
-      el("span", { class: "pill" }, `${KIND[r.kind] || r.kind} · ${STATUS[r.status] || r.status}`)),
+      el("span", { class: "pill" }, `${t(`kind.${r.kind}`)} · ${t(`where.${r.status}`)}`)),
     r.detail ? el("div", { class: "muted" }, r.detail) : null,
     r.due_at ? el("div", { class: "when" }, fmtDay(r.due_at)) : null,
-    r.said_at ? el("div", { class: "said" }, `You said this ${fmtDay(r.said_at)}`) : null);
+    r.said_at ? el("div", { class: "said" }, t("saidOn", { when: fmtDay(r.said_at) })) : null);
 }
 
 $("#search-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   const q = $("#q").value.trim();
-  $("#results").replaceChildren(el("p", { class: "muted" }, "Thinking slowly…"));
+  $("#results").replaceChildren(el("p", { class: "muted" }, t("thinking")));
   $("#kept").hidden = true;
   try {
     const rows = await api(`/api/search?q=${encodeURIComponent(q)}`);
     $("#results").replaceChildren(
       el("p", { class: "results-head" },
-        rows.length ? `${rows.length} ${rows.length === 1 ? "match" : "matches"} for “${q}”`
-          : `You never mumbled about “${q}”.`, " ",
-        el("button", { class: "link", onclick: clearSearch }, "Clear")),
+        rows.length ? t("results", { n: rows.length, q }) : t("noResults", { q }), " ",
+        el("button", { class: "link", onclick: clearSearch }, t("clear"))),
       ...rows.map(memoryCard));
   } catch (err) {
-    $("#results").replaceChildren(el("p", { class: "muted" }, `Couldn't search: ${err.message}`));
+    $("#results").replaceChildren(el("p", { class: "muted" }, t("searchFailed", { msg: err.message })));
   }
 });
 
@@ -548,10 +565,8 @@ async function loadKept() {
   const d = await api("/api/digest");
   const kept = d.items.filter((i) => i.status === "approved");
   $("#kept").replaceChildren(
-    el("h2", { class: "section" }, "Kept"),
-    ...(kept.length
-      ? kept.map(memoryCard)
-      : [el("p", { class: "muted" }, "Notes you Keep in Morning land here. Search finds everything else.")]));
+    el("h2", { class: "section" }, t("kept")),
+    ...(kept.length ? kept.map(memoryCard) : [el("p", { class: "muted" }, t("keptEmpty"))]));
 }
 
 // ---------- you ----------
@@ -571,26 +586,28 @@ async function loadMe() {
       // Two taps instead of a pop-up: the first one arms it.
       if (!armed) {
         armed = true;
-        del.textContent = "Tap again to delete every memo, item and review";
-        setTimeout(() => { armed = false; del.textContent = "Delete my account"; }, 5000);
+        del.textContent = t("deleteConfirm");
+        setTimeout(() => { armed = false; del.textContent = t("deleteAccount"); }, 5000);
         return;
       }
       await api("/api/account", { method: "DELETE" });
       signOut();
     },
-  }, "Delete my account");
-  $("#account-email").textContent = CFG.dev ? "Dev mode · local account" : me.email;
+  }, t("deleteAccount"));
+  $("#account-email").textContent = CFG.dev ? t("devMode") : me.email;
   $("#me").replaceChildren(
-    el("h2", {}, "Today's allowance"),
-    meter("Memos today", me.usage.memos_24h, me.quota.memos_per_day),
-    meter("Audio today", me.usage.audio_mb_24h, me.quota.audio_mb_per_day, " MB"),
-    meter("Unsorted", me.usage.pending, me.quota.pending_max),
-    el("p", { class: "muted small" }, "Allowances reset over the day. Unsorted memos clear at 3 AM."),
-    el("div", { class: "actions" }, auth0 ? el("button", { onclick: signOut }, "Sign out") : null, del)
+    el("h2", {}, t("me.allowance")),
+    meter(t("me.memos"), me.usage.memos_24h, me.quota.memos_per_day),
+    meter(t("me.audio"), me.usage.audio_mb_24h, me.quota.audio_mb_per_day, " MB"),
+    meter(t("me.unsorted"), me.usage.pending, me.quota.pending_max),
+    el("p", { class: "muted small" }, t("me.reset")),
+    el("div", { class: "actions" }, auth0 ? el("button", { onclick: signOut }, t("signOut")) : null, del)
   );
 }
 
 // ---------- boot ----------
+applyStatic();
+renderLangPickers();
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js");
 setupAuth().then(async (signedIn) => {
   if (!signedIn) return showLogin();
@@ -601,5 +618,5 @@ setupAuth().then(async (signedIn) => {
   showWho(await api("/api/me"));
 }).catch((err) => {
   showLogin();
-  loginError(`Couldn't reach sign-in: ${err.message}`);
+  loginError(t("cantReachSignIn", { msg: err.message }));
 });
