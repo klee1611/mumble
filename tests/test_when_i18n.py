@@ -48,6 +48,64 @@ def test_french(phrase, transcript, expected):
     assert local(resolve_when(phrase, transcript, RECORDED, "fr")) == expected
 
 
+# 十二點 after a night or early-morning word is midnight, not noon. With no day
+# it is the next midnight; 晚上/半夜/今晚... end the day they name (明天晚上十二點
+# is the midnight after tomorrow evening), while 凌晨 starts it.
+@pytest.mark.parametrize("phrase, expected", [
+    ("晚上十二點", datetime(2026, 10, 25, 0, 0)),
+    ("凌晨十二點", datetime(2026, 10, 25, 0, 0)),
+    ("半夜十二點", datetime(2026, 10, 25, 0, 0)),
+    ("夜裡十二點", datetime(2026, 10, 25, 0, 0)),
+    ("晚上十二點半", datetime(2026, 10, 25, 0, 30)),
+    ("今晚十二點", datetime(2026, 10, 25, 0, 0)),
+    ("明天晚上十二點", datetime(2026, 10, 26, 0, 0)),
+    ("明天凌晨十二點", datetime(2026, 10, 25, 0, 0)),
+    ("星期一晚上十二點", datetime(2026, 10, 27, 0, 0)),
+    ("夜里十二点", datetime(2026, 10, 25, 0, 0)),               # Simplified
+    ("晚上十二点", datetime(2026, 10, 25, 0, 0)),
+    ("晚上十二点半", datetime(2026, 10, 25, 0, 30)),
+    ("半夜12点", datetime(2026, 10, 25, 0, 0)),
+    ("中午十二點", datetime(2026, 10, 24, 12, 0)),              # noon stays noon
+    ("中午十二点", datetime(2026, 10, 24, 12, 0)),
+    ("十二點", datetime(2026, 10, 24, 12, 0)),                  # bare: unchanged
+    ("晚上六點", datetime(2026, 10, 24, 18, 0)),
+])
+def test_chinese_midnight(phrase, expected):
+    assert local(resolve_when(phrase, f"{phrase}提醒我", RECORDED, "zh")) == expected
+
+
+# An explicit month word gives that month's day, even if it is already past.
+@pytest.mark.parametrize("recorded, phrase, expected", [
+    (datetime(2026, 10, 1, 9, 0), "下個月三號", datetime(2026, 11, 3, 9, 0)),
+    (datetime(2026, 10, 1, 9, 0), "下个月三号", datetime(2026, 11, 3, 9, 0)),
+    (datetime(2026, 10, 1, 9, 0), "下個月的十五號下午三點", datetime(2026, 11, 15, 15, 0)),
+    (datetime(2026, 12, 20, 9, 0), "下個月五號", datetime(2027, 1, 5, 9, 0)),    # into next year
+    (datetime(2026, 10, 20, 9, 0), "這個月三號", datetime(2026, 10, 3, 9, 0)),   # not rolled to Nov
+    (datetime(2026, 10, 20, 9, 0), "这个月二十五号", datetime(2026, 10, 25, 9, 0)),
+    (datetime(2026, 10, 20, 9, 0), "本月三十一號", datetime(2026, 10, 31, 9, 0)),
+    (datetime(2026, 10, 20, 9, 0), "上個月三號", datetime(2026, 9, 3, 9, 0)),
+    (datetime(2027, 1, 10, 9, 0), "上个月二十号", datetime(2026, 12, 20, 9, 0)),  # into last year
+    (datetime(2026, 10, 1, 9, 0), "三號", datetime(2026, 10, 3, 9, 0)),           # unchanged
+    (datetime(2026, 10, 20, 9, 0), "三號", datetime(2026, 11, 3, 9, 0)),
+])
+def test_chinese_relative_month(recorded, phrase, expected):
+    got = resolve_when(phrase, f"{phrase}繳費", recorded.replace(tzinfo=TZ), "zh")
+    assert local(got) == expected
+
+
+# A day the month does not have, or a month word with no day: no date at all.
+@pytest.mark.parametrize("recorded, phrase", [
+    (datetime(2027, 1, 15, 9, 0), "下個月三十號"),        # February 2027
+    (datetime(2027, 1, 15, 9, 0), "下个月三十号下午三点"),  # not today at 15:00 either
+    (datetime(2026, 10, 1, 9, 0), "二月三十號"),
+    (datetime(2026, 10, 1, 9, 0), "這個月三十二號"),
+    (datetime(2026, 10, 1, 9, 0), "下個月"),
+    (datetime(2026, 10, 1, 9, 0), "上个月"),
+])
+def test_chinese_impossible_date_is_dropped(recorded, phrase):
+    assert resolve_when(phrase, f"{phrase}繳費", recorded.replace(tzinfo=TZ), "zh") is None
+
+
 def test_chinese_phrase_never_said_is_dropped():
     assert resolve_when("星期一下午三點", "記得打電話給牙醫", RECORDED, "zh") is None
 

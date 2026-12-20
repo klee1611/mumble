@@ -42,12 +42,17 @@ def cn_number(s: str) -> int | None:
 _ZH_REL = [(r"大後天|大后天", 3), (r"後天|后天", 2), (r"明天|明日|明早|明晚", 1), (r"今天|今日|今晚|今早|今夜", 0)]
 _ZH_WEEKDAY = re.compile(r"(下下|下個|下个|下|這個|这个|這|这|本)?(?:星期|週|周|禮拜|礼拜)([一二三四五六日天])")
 _ZH_DAYNUM = {"一": 0, "二": 1, "三": 2, "四": 3, "五": 4, "六": 5, "日": 6, "天": 6}
-_ZH_DATE = re.compile(rf"(?:({_NUM})月)?({_NUM})[日號号]")
+# 10月30日, 三號, 下個月三號 (next month), 上個月 (last month), 這個月/本月 (this month)
+_ZH_DATE = re.compile(rf"(?:(上|下|這|这|本)(?:個|个)?月的?|({_NUM})月)?({_NUM})[日號号]")
+_ZH_MONTH_SHIFT = {"上": -1, "這": 0, "这": 0, "本": 0, "下": 1}
 # (pattern, hour when no clock time is given, does a clock time here mean PM?)
 _ZH_PART = [
     (r"凌晨", 5, False), (r"早上|上午|早晨|明早|今早|一早", 9, False), (r"中午", 12, True),
     (r"下午", 14, True), (r"傍晚|下班後|下班后", 18, True), (r"晚上|今晚|明晚|晚間|晚间|夜裡|夜里|今夜", 20, True),
 ]
+# 十二點 after these words is midnight, not noon. 凌晨 starts the day it names;
+# the others end it (明天晚上十二點 is the midnight after tomorrow evening).
+_ZH_NIGHT = re.compile(r"凌晨|半夜|晚上|今晚|明晚|晚間|晚间|夜裡|夜里|今夜")
 _ZH_CLOCK = re.compile(rf"({_NUM})\s*[點点時时](?:\s*(半|{_NUM})\s*分?)?|(\d{{1,2}})[:：](\d{{2}})")
 
 # ---------- French ----------
@@ -109,6 +114,15 @@ def _month_day(base: date, month: int | None, day: int) -> date | None:
     return None
 
 
+def _shifted_month_day(base: date, months: int, day: int) -> date | None:
+    """'下個月三號': that day of the month `months` away, or None if it has no such day."""
+    m = base.month - 1 + months
+    try:
+        return date(base.year + m // 12, m % 12 + 1, day)
+    except ValueError:
+        return None
+
+
 def _zh(text: str, base: datetime):
     today = base.date()
     text = re.sub(r"(之前|以前|前)$", "", text.strip())  # 週六前: the deadline is that day
@@ -129,10 +143,13 @@ def _zh(text: str, base: datetime):
         else:
             day = _next_weekday(today, wd, strictly_after=False)
     if day is None and (m := _ZH_DATE.search(text)):
-        month = cn_number(m.group(1)) if m.group(1) else None
-        dom = cn_number(m.group(2))
-        if dom:
-            day = _month_day(today, month, dom)
+        dom = cn_number(m.group(3))
+        if dom and m.group(1):
+            day = _shifted_month_day(today, _ZH_MONTH_SHIFT[m.group(1)], dom)
+        elif dom:
+            day = _month_day(today, cn_number(m.group(2)) if m.group(2) else None, dom)
+        if day is None:
+            return None, None, None, None  # 二月三十號: no such day, so no guess at all
 
     part = _part(_ZH_PART, text)
     hour = minute = None
@@ -144,6 +161,10 @@ def _zh(text: str, base: datetime):
             minute = 30 if m.group(2) == "半" else (cn_number(m.group(2)) if m.group(2) else 0)
         if hour is None or minute is None or hour > 24 or minute > 59:
             hour = minute = None
+        elif hour == 12 and (night := _ZH_NIGHT.search(text)):
+            hour = 0  # 晚上十二點 is midnight
+            if day is not None and night.group() != "凌晨":
+                day += timedelta(days=1)
         elif part and part[1] and hour < 12:
             hour += 12  # 晚上六點 is 18:00
         elif not part and 1 <= hour <= 7:
