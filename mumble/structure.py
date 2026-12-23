@@ -14,6 +14,7 @@ import dateparser
 import httpx
 
 from . import config
+from . import when as when_zh_fr
 
 SCHEMA = {
     "type": "object",
@@ -51,6 +52,11 @@ distinct thing worth keeping.
 - detail: useful specifics beyond the title (who, why, which one), or "".
   Never repeat the title, and never put the time words here: they go in when.
 
+Language: write title and detail in the same language as the transcript, and
+keep its script (繁體中文 stays 繁體, 简体中文 stays 简体, français stays
+français). Copy "when" exactly as said, in that language ("明天早上",
+"jeudi à 18h"). Do not translate.
+
 If they say they finished something ("got the scarf", "called mom"), add a
 note titled "Done: ..." so it is not left on their list.
 Skip filler, false starts and anything they took back ("actually never mind").
@@ -71,9 +77,25 @@ Transcript:
 
 
 def _said(phrase: str, transcript: str) -> bool:
-    words = re.findall(r"[a-z0-9:]+", phrase.lower())
-    hay = " ".join(re.findall(r"[a-z0-9:]+", transcript.lower()))
+    if when_zh_fr.CJK.search(phrase):
+        # Chinese has no spaces: compare with punctuation and spacing removed.
+        flat = lambda s: re.sub(r"[\W_]+", "", s.lower())  # noqa: E731
+        return bool(flat(phrase)) and flat(phrase) in flat(transcript)
+    words = re.findall(r"[\w:]+", phrase.lower())
+    hay = " ".join(re.findall(r"[\w:]+", transcript.lower()))
     return bool(words) and " ".join(words) in hay
+
+
+def count_words(text: str) -> int:
+    """Words, counting each Chinese character as one (Chinese has no spaces)."""
+    return len(when_zh_fr.CJK.findall(text)) + len(re.findall(r"[^\W\d_]+|\d+", when_zh_fr.CJK.sub(" ", text)))
+
+
+def phrase_language(phrase: str, lang: str) -> str:
+    """'zh' if the phrase is Chinese, 'fr' if Whisper heard French, else 'en'."""
+    if when_zh_fr.CJK.search(phrase):
+        return "zh"
+    return "fr" if lang == "fr" else "en"
 
 
 # When someone says a day but no clock time, pick the hour they probably meant.
@@ -90,11 +112,14 @@ JUST_NUMBERS = re.compile(r"[\d\s#.\-]+")
 MAX_YEARS_AHEAD = 2
 
 
-def resolve_when(phrase: str, transcript: str, recorded_at: datetime) -> datetime | None:
+def resolve_when(phrase: str, transcript: str, recorded_at: datetime, lang: str = "en") -> datetime | None:
     if not phrase or not _said(phrase, transcript) or JUST_NUMBERS.fullmatch(phrase):
         return None
     tz = ZoneInfo(config.TZ)
     base = recorded_at.astimezone(tz).replace(tzinfo=None)
+    lang = phrase_language(phrase, lang)
+    if lang != "en":
+        return _resolve_zh_fr(phrase, transcript, base, lang, tz)
     when = _parse(phrase, base)
     if when is None or when.year > base.year + MAX_YEARS_AHEAD:
         return None
@@ -110,6 +135,22 @@ def resolve_when(phrase: str, transcript: str, recorded_at: datetime) -> datetim
     # Wall-clock time first, zone last: zoneinfo then picks EDT or EST for that
     # day (Nov 1 2026 is the switch), instead of reusing the offset of today.
     return when.replace(hour=hour, minute=0, second=0, microsecond=0, tzinfo=tz)
+
+
+def _resolve_zh_fr(phrase: str, transcript: str, base: datetime, lang: str, tz) -> datetime | None:
+    got = when_zh_fr.parse(phrase, base, lang)
+    if got is None:
+        return None
+    day, hour, minute, _ = got
+    if hour is None:
+        # A day with no time: a part of day said right after it ("明天下班後"), or 9 AM.
+        context = transcript.lower()
+        idx = context.find(phrase.lower())
+        nearby = context[idx: idx + len(phrase) + (8 if lang == "zh" else 25)] if idx >= 0 else ""
+        hour, minute = when_zh_fr.part_of_day_hour(nearby, lang) or 9, 0
+    if day.year > base.year + MAX_YEARS_AHEAD:
+        return None
+    return datetime(day.year, day.month, day.day, hour % 24, minute, tzinfo=tz)
 
 
 BARE_HOUR = re.compile(r"\b(at\s+)?(\d{1,2})(:\d\d)?\b(?!\s*(am|pm|a\.m\.|p\.m\.|o'?clock|:))", re.I)
@@ -141,7 +182,7 @@ def _parse(phrase: str, base: datetime) -> datetime | None:
     )
 
 
-def extract(transcript: str, recorded_at: datetime, client: httpx.Client) -> list[dict]:
+def extract(transcript: str, recorded_at: datetime, client: httpx.Client, lang: str = "en") -> list[dict]:
     if not transcript.strip():
         return []
     r = client.post(
@@ -172,10 +213,10 @@ def extract(transcript: str, recorded_at: datetime, client: httpx.Client) -> lis
             # Small models sometimes file a gate code under "when".
             detail = detail or when_text
             when_text = ""
-        due = resolve_when(when_text, transcript, recorded_at)
+        due = resolve_when(when_text, transcript, recorded_at, lang)
         if due is None and len(detail.split()) <= 6:
             # Small models sometimes file "tomorrow after work" under detail.
-            moved = resolve_when(detail, transcript, recorded_at)
+            moved = resolve_when(detail, transcript, recorded_at, lang)
             if moved is not None:
                 when_text, detail, due = detail, "", moved
         kind = it["kind"]

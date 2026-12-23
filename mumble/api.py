@@ -89,7 +89,7 @@ def handle(method: str, url: str, headers: dict, body: str = "") -> dict:
         with psycopg.connect(os.environ["DATABASE_URL"], row_factory=dict_row, autocommit=True) as conn:
             if is_ics:
                 name, ics = core.item_ics(conn, int(item_id))
-                return respond(200, ics, {"Content-Type": "text/calendar",
+                return respond(200, ics, {"Content-Type": "text/calendar; charset=utf-8",
                                           "Content-Disposition": f'attachment; filename="{name}"'})
             account = core.open_account(conn, claims, lambda: auth.userinfo(token))
             me = account["id"]
@@ -101,7 +101,8 @@ def handle(method: str, url: str, headers: dict, body: str = "") -> dict:
                 # The nap runs on GitHub's 3 AM schedule; the API holds no GitHub token.
                 return respond(200, {"started": False, "reason": "naps run at 3 AM"})
             if route == "memos" and method == "POST":
-                return respond(200, core.add_memo(conn, account, data.get("mime", ""), data.get("audio", "")))
+                return respond(200, core.add_memo(conn, account, data.get("mime", ""), data.get("audio", ""),
+                                                  data.get("locale")))
             if route == "memos" and method == "GET":
                 return respond(200, core.list_memos(conn, me, query.get("limit", 50)))
             if memo_id and method == "GET":
@@ -118,7 +119,7 @@ def handle(method: str, url: str, headers: dict, body: str = "") -> dict:
                 return respond(200, core.set_item_status(conn, me, int(item_id), data.get("status", "")))
         return respond(405, {"error": "method not allowed"})
     except core.ApiError as e:
-        return respond(e.status, {"error": str(e)})
+        return respond(e.status, e.body())
     except auth.AuthError as e:
         return respond(401, {"error": str(e)})
     except (ValueError, UnicodeDecodeError):  # JSONDecodeError is a ValueError

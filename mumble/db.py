@@ -46,6 +46,11 @@ ALTER TABLE memos DROP COLUMN IF EXISTS audio_path;
 -- until scripts/claim.py hands them to an account.
 ALTER TABLE memos ADD COLUMN IF NOT EXISTS account_id text REFERENCES accounts(id) ON DELETE CASCADE;
 ALTER TABLE memos ADD COLUMN IF NOT EXISTS size_bytes int NOT NULL DEFAULT 0;
+-- locale: the app's language when it was recorded (en, zh-TW, zh-CN, fr-CA).
+-- lang: what Whisper heard. words: counted by the nap, so Chinese counts right.
+ALTER TABLE memos ADD COLUMN IF NOT EXISTS locale text;
+ALTER TABLE memos ADD COLUMN IF NOT EXISTS lang text;
+ALTER TABLE memos ADD COLUMN IF NOT EXISTS words int;
 CREATE INDEX IF NOT EXISTS memos_account_idx ON memos (account_id, created_at DESC);
 
 CREATE TABLE IF NOT EXISTS items (

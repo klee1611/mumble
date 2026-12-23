@@ -48,7 +48,7 @@ async def _security_headers(request: Request, call_next):
 
 @app.exception_handler(core.ApiError)
 def _api_error(_: Request, e: core.ApiError):
-    return JSONResponse({"error": str(e)}, status_code=e.status)
+    return JSONResponse(e.body(), status_code=e.status)
 
 
 def account(request: Request, authorization: str = Header(default="")) -> dict:
@@ -70,6 +70,7 @@ def account(request: Request, authorization: str = Header(default="")) -> dict:
 class NewMemo(BaseModel):
     mime: str
     audio: str  # base64
+    locale: str | None = None
 
 
 class ItemPatch(BaseModel):
@@ -99,7 +100,7 @@ def delete_account(acct: dict = Depends(account)):
 @app.post("/api/memos")
 def add_memo(memo: NewMemo, acct: dict = Depends(account)):
     with db.connect() as conn:
-        return core.add_memo(conn, acct, memo.mime, memo.audio)
+        return core.add_memo(conn, acct, memo.mime, memo.audio, memo.locale)
 
 
 @app.get("/api/memos")
@@ -167,7 +168,7 @@ def item_ics(item_id: int, exp: str = "", sig: str = ""):
         raise HTTPException(401, "bad or expired link")
     with db.connect() as conn:
         name, body = core.item_ics(conn, item_id)
-    return PlainTextResponse(body, media_type="text/calendar",
+    return PlainTextResponse(body, media_type="text/calendar; charset=utf-8",
                              headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 

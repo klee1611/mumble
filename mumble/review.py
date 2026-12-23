@@ -67,7 +67,10 @@ Find what only shows up across memos:
 
 Every entry must cite the ids of the items it is based on, in item_ids. Only
 cite ids that appear below. If a section has nothing real, leave it empty:
-an empty list beats a made-up pattern. Keep each text under 25 words."""
+an empty list beats a made-up pattern. Keep each text under 25 words.
+
+Write in the language most of the items are in, and keep its script
+(繁體中文 stays 繁體, 简体中文 stays 简体). Quote item titles as they are."""
 
 
 def _week(conn, account_id: str, now: datetime) -> list[dict]:

@@ -13,7 +13,7 @@ import time
 import httpx
 
 from . import config, db
-from .structure import embed, extract
+from .structure import count_words, embed, extract
 from .transcribe import transcribe
 
 log = logging.getLogger("mumble.nap")
@@ -21,7 +21,7 @@ log = logging.getLogger("mumble.nap")
 MEMOS_PER_ACCOUNT = 25  # per night; the rest wait for tomorrow
 
 
-def _transcribe_memo(memo_id: int) -> tuple[str, float]:
+def _transcribe_memo(memo_id: int, locale: str | None) -> tuple[str, float, str]:
     # Audio lives in Postgres until it's sorted; Whisper wants a file.
     with db.connect() as conn:
         audio = conn.execute("SELECT audio FROM memos WHERE id=%s", (memo_id,)).fetchone()["audio"]
@@ -30,7 +30,7 @@ def _transcribe_memo(memo_id: int) -> tuple[str, float]:
     with tempfile.NamedTemporaryFile() as f:
         f.write(audio)
         f.flush()
-        return transcribe(f.name)
+        return transcribe(f.name, locale)
 
 
 def run() -> dict:
@@ -40,7 +40,7 @@ def run() -> dict:
             "INSERT INTO naps (model) VALUES (%s) RETURNING id", (config.MODEL,)
         ).fetchone()["id"]
         pending = conn.execute(
-            """SELECT id, account_id, mime, created_at FROM (
+            """SELECT id, account_id, mime, created_at, locale FROM (
                    SELECT *, row_number() OVER (PARTITION BY account_id ORDER BY id) AS nth
                    FROM memos WHERE status = 'pending') m
                WHERE nth <= %s ORDER BY id""",
@@ -54,8 +54,8 @@ def run() -> dict:
     with httpx.Client() as client:
         for memo in pending:
             try:
-                text, duration = _transcribe_memo(memo["id"])
-                items = extract(text, memo["created_at"], client)
+                text, duration, lang = _transcribe_memo(memo["id"], memo["locale"])
+                items = extract(text, memo["created_at"], client, lang)
                 vectors = embed([f"{i['title']}. {i['detail']}" for i in items], client)
             except Exception as e:  # one bad memo shouldn't wake anyone up
                 log.exception("memo %s failed", memo["id"])
@@ -69,9 +69,9 @@ def run() -> dict:
 
             with db.connect() as conn, conn.transaction():
                 conn.execute(
-                    "UPDATE memos SET status='done', transcript=%s, duration_s=%s, "
+                    "UPDATE memos SET status='done', transcript=%s, duration_s=%s, lang=%s, words=%s, "
                     "processed_at=now(), error=NULL, audio=NULL WHERE id=%s",
-                    (text, duration, memo["id"]),
+                    (text, duration, lang, count_words(text), memo["id"]),
                 )
                 for item, vec in zip(items, vectors):
                     conn.execute(
@@ -83,8 +83,8 @@ def run() -> dict:
             stats["memos"] += 1
             stats["items"] += len(items)
             stats["audio_s"] += duration
-            stats["words"] += len(text.split())
-            log.info("memo %s: %d words -> %d items", memo["id"], len(text.split()), len(items))
+            stats["words"] += count_words(text)
+            log.info("memo %s (%s): %d words -> %d items", memo["id"], lang, count_words(text), len(items))
 
         # Hand the RAM back (matters on a laptop; the CI runner is thrown away anyway).
         for model in (config.MODEL, config.EMBED_MODEL):

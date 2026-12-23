@@ -1,6 +1,6 @@
 // App-shell cache so Mumble opens instantly (and offline) from the home screen.
-const CACHE = "mumble-v8";
-const SHELL = ["/", "/config.js", "/app.js", "/style.css", "/icon.svg", "/manifest.webmanifest",
+const CACHE = "mumble-v9";
+const SHELL = ["/", "/config.js", "/app.js", "/i18n.js", "/style.css", "/icon.svg", "/manifest.webmanifest",
                "/vendor/auth0-spa-js-2.28.2.esm.js"];
 
 self.addEventListener("install", (e) => {

@@ -241,6 +241,8 @@ def test_daily_memo_quota(fn):
     assert call(fn, "POST", "/memos", memo_body(), as_="test|chatty")[0] == 200
     status, err = call(fn, "POST", "/memos", memo_body(), as_="test|chatty")
     assert status == 429 and "daily limit" in err["error"]
+    # The app shows it in the person's language from the code.
+    assert err["code"] == "daily_memos" and err["params"] == {"limit": 2}
     assert call(fn, "GET", "/me", as_="test|chatty")[1]["usage"]["memos_24h"] == 2
 
 
@@ -310,6 +312,23 @@ def test_digest_patch_and_calendar_link(fn):
     assert call(fn, "GET", f"/items/{item}/event.ics", as_=None, query="exp=1&sig=x")[0] == 401
     assert call(fn, "PATCH", f"/items/{item}", {"status": "dismissed"})[1]["status"] == "dismissed"
     assert call(fn, "PATCH", f"/items/{item}", {"status": "lol"})[0] == 422
+
+
+def test_memo_remembers_the_app_language(fn):
+    ok = call(fn, "POST", "/memos", {**memo_body(), "locale": "zh-TW"})[1]
+    junk = call(fn, "POST", "/memos", {**memo_body(), "locale": "<script>"})[1]
+    with psycopg.connect(config.DATABASE_URL) as conn:
+        rows = dict(conn.execute("SELECT id, locale FROM memos WHERE id = ANY(%s)", ([ok["id"], junk["id"]],)).fetchall())
+    assert rows == {ok["id"]: "zh-TW", junk["id"]: None}
+
+
+def test_calendar_file_is_utf8_for_chinese_titles(fn):
+    call(fn, "GET", "/me")
+    item = add_item("test|alice", title="牙醫 · rendez-vous")
+    link = next(i["ics"] for i in call(fn, "GET", "/digest")[1]["items"] if i["id"] == item)
+    res = raw(fn, "GET", f"/items/{item}/event.ics?{link}")
+    assert res["statusCode"] == 200 and "charset=utf-8" in res["headers"]["Content-Type"]
+    assert "SUMMARY:牙醫 · rendez-vous" in res["body"]
 
 
 def test_calendar_links_need_a_real_secret(fn, monkeypatch):
