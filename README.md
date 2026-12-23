@@ -39,16 +39,6 @@ items it's based on. That review cost $0.0004.
 
 <br clear="right">
 
-## My Role
-
-Mumble is a solo project: I designed and built it end to end.
-
-- **Phone app (`web/`):** the PWA in plain HTML, CSS and JS, with recording, playback, Undo, and English, Chinese and French translations.
-- **API (`api/`, `mumble/`):** the Python API and its quotas, Auth0 sign-in checks, and Postgres + pgvector storage.
-- **Night shift:** the Whisper → Gemma → embeddings pipeline, time phrases turned into real dates, and the Sunday review.
-- **Infrastructure:** the 3 AM GitHub Actions schedule (`.github/workflows/`), Vercel hosting and preview deploys with their own schema.
-- **Scripts and tests:** the demo week and data-claim scripts (`scripts/`) and the pytest suite (`tests/`).
-
 ## How it works
 
 - **Open models do all the thinking:** [faster-whisper](https://github.com/SYSTRAN/faster-whisper) for speech,
